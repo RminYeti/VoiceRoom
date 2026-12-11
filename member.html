@@ -1,0 +1,37 @@
+<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ورود به اتاق صوتی</title><style>:root{--ink:#1d2733;--ac:#1f6f78;--bad:#b4472f;--ln:#d5dce2}*{box-sizing:border-box}body{margin:0;background:#eef1f4;color:var(--ink);font:16px/1.7 Tahoma,"Segoe UI",sans-serif}main{max-width:640px;margin:0 auto;padding:16px}.box{background:#fff;border:1px solid var(--ln);border-radius:8px;padding:14px;margin-bottom:12px}h1{font-size:22px;margin:6px 0}h2{font-size:18px;margin:0 0 8px}button,input{font:inherit}button{background:var(--ac);color:#fff;border:0;border-radius:6px;padding:8px 14px;margin:2px;cursor:pointer}button.s{background:#fff;color:var(--ink);border:1px solid var(--ln)}button.d{background:var(--bad)}button:disabled{opacity:.45}input[type=text]{width:100%;padding:8px;border:1px solid var(--ln);border-radius:6px;margin:6px 0}.st{font-size:20px;font-weight:700;color:var(--ac)}.st.bad{color:var(--bad)}.tag{font-size:13px;color:#5d6b78}.row{display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--ln)}.row:first-child{border-top:0}.code{direction:ltr;text-align:left;background:#f5f7f9;padding:8px;border-radius:6px;word-break:break-all;font-family:monospace;font-size:14px}[hidden]{display:none!important}</style></head><body><main>
+<!-- صفحه عضو: هیچ کدی برای لیست اعضا، چت، پروفایل یا کنترل مدیر در این فایل وجود ندارد -->
+<section id="home" class="box"><h1>ورود به اتاق صوتی</h1>
+<p class="tag">فقط مدیر با شما در ارتباط است. اعضای دیگر شما را نمی‌بینند و شما هم آن‌ها را نمی‌بینید. نیازی به حساب، ایمیل یا شماره نیست. مدیر نام مستعار شما را می‌بیند و می‌تواند تغییرش دهد.</p>
+<input type="text" id="c" dir="ltr" placeholder="لینک اختصاصی (توکن)" autocomplete="off"><input type="text" id="n" maxlength="24" placeholder="نام مستعار (اختیاری)" autocomplete="off">
+<button id="go">ورود</button><p id="err" class="st bad"></p></section>
+<section id="room" class="box" hidden><div class="st" id="st"></div><p>نام شما: <b id="me"></b></p><p>مدیر: <b>مدیر اتاق</b></p>
+<button id="mu">قطع میکروفون</button><button class="d" id="out">خروج</button></section>
+</main><script>
+const SR=16000,$=s=>document.querySelector(s),WS=()=>new WebSocket((location.protocol=="https:"?"wss://":"ws://")+location.host+"/ws");
+// پخش صدای PCM دریافتی به‌صورت صف زمان‌بندی‌شده
+class Player{constructor(c){this.c=c;this.n=0}play(buf){const i=new Int16Array(buf),c=this.c,b=c.createBuffer(1,i.length,SR),f=b.getChannelData(0);for(let k=0;k<i.length;k++)f[k]=i[k]/32768;const s=c.createBufferSource();s.buffer=b;s.connect(c.destination);if(this.n>c.currentTime+1)this.n=0;const t=Math.max(c.currentTime+.15,this.n);s.start(t);this.n=t+b.duration}}
+// ضبط میکروفون و تبدیل به PCM شانزده‌بیتی ۱۶kHz
+async function startMic(ctx,cb){const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}}),s=ctx.createMediaStreamSource(st),p=ctx.createScriptProcessor(2048,1,1),r=ctx.sampleRate/SR;p.onaudioprocess=e=>{const x=e.inputBuffer.getChannelData(0),n=Math.floor(x.length/r),o=new Int16Array(n);for(let i=0;i<n;i++){const a=Math.floor(i*r),b=Math.max(a+1,Math.floor((i+1)*r));let t=0;for(let j=a;j<b;j++)t+=x[j];o[i]=Math.max(-1,Math.min(1,t/(b-a)))*32767}cb(o.buffer)};s.connect(p);p.connect(ctx.destination);return()=>{st.getTracks().forEach(t=>t.stop());p.disconnect()}}
+const stat=(t,b)=>{$("#st").textContent=t;$("#st").classList.toggle("bad",!!b)};
+let ws,stop,pl,ctx,resume,on=true,forced=false,ended=false,code,name;
+$("#n").value=sessionStorage.getItem("nick")||"";if(location.hash.length>1){$("#c").value=location.hash.slice(1);history.replaceState(null,"",location.pathname)}
+$("#go").onclick=async()=>{code=$("#c").value.trim().split("#").pop();name=$("#n").value.trim();if(!code)return;
+ sessionStorage.setItem("role","member");sessionStorage.setItem("nick",name);
+ try{ctx=new AudioContext();await ctx.resume();pl=new Player(ctx);stop=await startMic(ctx,b=>{if(on&&!forced&&ws&&ws.readyState==1)ws.send(b)})}
+ catch{$("#err").textContent=window.isSecureContext?"دسترسی به میکروفون داده نشد.":"میکروفون فقط روی HTTPS کار می‌کند.";return}
+ $("#home").hidden=true;$("#room").hidden=false;connect()};
+function connect(){stat("در انتظار مدیر…");ws=WS();ws.binaryType="arraybuffer";
+ ws.onopen=()=>ws.send(JSON.stringify({t:"join",token:code,name,resume}));
+ ws.onmessage=e=>{if(typeof e.data!="string")return pl.play(e.data);const m=JSON.parse(e.data);
+  if(m.t=="joined"){$("#me").textContent=m.name;resume=m.resume;stat("متصل")}
+  if(m.t=="invalid")fin("لینک نامعتبر، استفاده‌شده یا منقضی است");if(m.t=="rate")fin("تلاش بیش از حد؛ کمی بعد امتحان کنید");
+  if(m.t=="badname"){ended=true;ws.close();if(stop)stop();$("#room").hidden=true;$("#home").hidden=false;$("#err").textContent="نام مستعار فقط می‌تواند حرف، عدد، فاصله و _ . - باشد (حداکثر ۲۴ کاراکتر)."}
+  if(m.t=="locked")fin("اتاق قفل است");if(m.t=="full")fin("ظرفیت اتاق پر است");
+  if(m.t=="rename")$("#me").textContent=m.name;
+  if(m.t=="mute"){forced=m.v;$("#mu").disabled=m.v;stat(m.v?"متصل (مدیر میکروفون شما را بسته)":"متصل")}
+  if(m.t=="kick")fin("از اتاق خارج شدید");if(m.t=="end")fin("جلسه پایان یافت")};
+ ws.onclose=()=>{if(!ended)stat("قطع شد؛ تلاش دوباره…",1),setTimeout(()=>{if(!ended)connect()},3000)}}
+function fin(t){ended=true;stat(t,1);if(stop)stop();$("#mu").disabled=true;ws.close()}
+$("#mu").onclick=()=>{on=!on;$("#mu").textContent=on?"قطع میکروفون":"روشن‌کردن میکروفون";ws.send(JSON.stringify({t:"self",v:!on}))};
+$("#out").onclick=()=>{ended=true;if(stop)stop();if(ws)ws.close();location.href="/"};
+</script></body></html>
