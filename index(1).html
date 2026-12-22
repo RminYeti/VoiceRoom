@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<!--
+README (فارسی): اتاق صوتی مدیرمحور بدون سرور. یک فایل، بدون هزینه.
+روش کار: WebRTC مستقیم بین مدیر و هر عضو؛ تبادل «کد دعوت/کد پاسخ» دستی (کپی و پیست در پیام‌رسان) به جای سرور.
+اعضا هیچ اتصالی به هم ندارند، پس نه همدیگر را می‌شنوند و نه می‌بینند؛ چت/پروفایل/لیست اعضا در کد وجود ندارد.
+محدودیت‌ها: IP مدیر و هر عضو در سطح شبکه برای طرف مقابل قابل دیدن است (در صفحه نمایش داده نمی‌شود)؛
+از STUN عمومی استفاده شده و بدون TURN در بعضی شبکه‌ها وصل نمی‌شود؛ برای ناشناسی کامل سرور و TURN اختصاصی لازم است.
+-->
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>اتاق صوتی مدیرمحور</title>
+<style>
+:root{--ink:#1d2733;--ac:#1f6f78;--bad:#b4472f;--ln:#d5dce2}*{box-sizing:border-box}
+body{margin:0;background:#eef1f4;color:var(--ink);font:16px/1.7 Tahoma,"Segoe UI",sans-serif}main{max-width:640px;margin:0 auto;padding:16px}
+.box{background:#fff;border:1px solid var(--ln);border-radius:8px;padding:14px;margin-bottom:12px}h1{font-size:22px;margin:6px 0}
+.demo{background:#fff4d6;border:1px solid #e2c56b;padding:8px 12px;border-radius:6px;font-size:14px;margin-bottom:12px}
+button,input,textarea{font:inherit}button{background:var(--ac);color:#fff;border:0;border-radius:6px;padding:8px 14px;margin:2px;cursor:pointer}
+button.s{background:#fff;color:var(--ink);border:1px solid var(--ln)}button.d{background:var(--bad)}button:disabled{opacity:.45}
+input[type=text],textarea{width:100%;padding:8px;border:1px solid var(--ln);border-radius:6px;margin:6px 0}
+textarea{direction:ltr;height:70px;font-family:monospace;font-size:12px}
+.st{font-size:18px;font-weight:700;color:var(--ac)}.st.bad{color:var(--bad)}.tag{font-size:13px;color:#5d6b78}
+.row{display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;align-items:center}[hidden]{display:none!important}
+</style></head><body><main>
+<div class="demo">این نسخه بدون سرور است. IP مدیر و هر عضو در سطح شبکه برای طرف مقابل قابل مشاهده است (در صفحه نمایش داده نمی‌شود). برای ناشناسی کامل، سرور و TURN اختصاصی لازم است.</div>
+
+<section id="home" class="box"><h1>اتاق صوتی مدیرمحور</h1>
+<p class="tag">فقط مدیر با اعضا در ارتباط است. اعضا اتصالی به هم ندارند.</p>
+<button id="bA">من مدیر هستم</button><button class="s" id="bM">من عضو هستم</button></section>
+
+<section id="admin" hidden>
+<div class="box"><h1>پنل مدیر</h1><div class="st" id="aSt">میکروفون آماده است</div>
+<p class="tag">برای هر عضو یک کد دعوت جدا بسازید، فقط برای همان نفر بفرستید و کد پاسخش را همین‌جا بچسبانید.</p>
+<button id="add">افزودن عضو</button><button class="s" id="tk">میکروفون من: روشن</button>
+<button class="s" id="lk">قفل اتاق</button><button class="d" id="en">پایان جلسه</button></div>
+<div id="slots"></div></section>
+
+<section id="member" hidden><div class="box"><h1>ورود عضو</h1>
+<div id="mSet"><input type="text" id="nm" maxlength="24" placeholder="نام مستعار (اختیاری)" autocomplete="off">
+<textarea id="inv" placeholder="کد دعوتی که مدیر برای شما فرستاده را اینجا بچسبانید"></textarea>
+<button id="mk">ساخت کد پاسخ</button></div>
+<div id="mAns" hidden><p class="tag">این کد پاسخ را برای مدیر بفرستید و منتظر بمانید.</p>
+<textarea id="ans" readonly></textarea><button class="s" id="cpA">کپی کد پاسخ</button></div>
+<div class="st" id="mSt"></div><p id="mInfo" hidden>نام شما: <b id="me"></b> — مدیر: <b>مدیر اتاق</b></p>
+<div id="mBt" hidden><button id="mu">قطع میکروفون</button><button class="d" id="out">خروج</button></div></div></section>
+</main><script>
+"use strict";
+const $=s=>document.querySelector(s),ICE=[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun.cloudflare.com:3478"}];
+const show=id=>["home","admin","member"].forEach(s=>$("#"+s).hidden=s!==id);
+const enc=d=>btoa(JSON.stringify({type:d.type,sdp:d.sdp})),dec=s=>JSON.parse(atob(s.trim()));
+const mic=()=>navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+const okName=s=>{s=String(s||"").normalize("NFKC").trim();return/^[\p{L}\p{N} _.\u200c-]{1,24}$/u.test(s)?s:null};
+const waitIce=pc=>new Promise(r=>{if(pc.iceGatheringState=="complete")return r();pc.onicegatheringstatechange=()=>pc.iceGatheringState=="complete"&&r();setTimeout(r,5000)});
+const play=(m,s)=>{m.audio=new Audio();m.audio.srcObject=s;m.audio.muted=!!m.muted;m.audio.play().catch(()=>{})};
+const copy=t=>navigator.clipboard&&navigator.clipboard.writeText(t);
+const fail=()=>"میکروفون فقط روی آدرس HTTPS کار می‌کند و باید اجازه داده شود.";
+sessionStorage.setItem("role","");$("#nm").value=sessionStorage.getItem("nick")||"";
+
+/* ───── مدیر ───── */
+let stream,talk=true,locked=false;const slots=[];
+$("#bA").onclick=async()=>{try{stream=await mic()}catch{alert(fail());return}sessionStorage.setItem("role","admin");show("admin")};
+const apply=m=>{m.out.getAudioTracks()[0].enabled=talk&&m.send};
+function draw(m){const e=m.el,on=m.pc.connectionState=="connected",live=on||m.closed;
+ e.querySelector(".setup").hidden=live;e.querySelector(".live").hidden=!live;
+ if(live){e.querySelector(".nm").textContent=m.name||"…";
+  e.querySelector(".ss").textContent=m.closed?"قطع شد":m.muted?"بی‌صدا شده توسط مدیر":m.self?"میکروفون خودش خاموش":"متصل";
+  e.querySelector(".mu").textContent=m.muted?"Unmute":"Mute";
+  e.querySelectorAll(".live button").forEach(x=>x.hidden=m.closed&&!x.classList.contains("rm"))}
+ e.querySelector(".ok").disabled=locked}
+$("#add").onclick=async()=>{
+ if(locked||slots.filter(x=>!x.closed).length>=30)return;
+ const m={name:"",muted:false,send:true,self:false,closed:false},pc=m.pc=new RTCPeerConnection({iceServers:ICE});
+ m.out=stream.clone();m.out.getTracks().forEach(t=>pc.addTrack(t,m.out));apply(m);
+ const dc=m.dc=pc.createDataChannel("c");
+ dc.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch{return}
+  if(d.t=="hi"){m.name=okName(d.name)||"بی‌نام";draw(m)}if(d.t=="self"){m.self=!!d.v;draw(m)}}; // تنها پیام‌های مجاز عضو
+ pc.ontrack=e=>play(m,e.streams[0]);
+ pc.onconnectionstatechange=()=>{if(["failed","closed"].includes(pc.connectionState))m.closed=true;draw(m)};
+ const el=m.el=document.createElement("div");el.className="box";
+ el.innerHTML='<div class="setup"><div class="tag">کد دعوت (فقط برای یک نفر):</div><textarea class="o" readonly></textarea><button class="s cp">کپی کد دعوت</button><div class="tag">کد پاسخ همان عضو:</div><textarea class="a"></textarea><button class="ok">اتصال</button><button class="d rm">حذف</button></div><div class="live" hidden><div class="row"><div><b class="nm"></b><div class="tag ss"></div></div><div><label class="tag"><input type="checkbox" class="sd" checked> دریافت صدای مدیر</label> <button class="s rn">تغییر نام</button><button class="s mu">Mute</button><button class="d kk">اخراج</button><button class="d rm">حذف</button></div></div></div>';
+ $("#slots").append(el);slots.push(m);
+ const q=s=>el.querySelector(s);
+ q(".cp").onclick=()=>copy(q(".o").value);
+ q(".ok").onclick=async()=>{try{await pc.setRemoteDescription(dec(q(".a").value))}catch{alert("کد پاسخ نامعتبر است.")}};
+ q(".sd").onchange=e=>{m.send=e.target.checked;apply(m)};
+ q(".rn").onclick=()=>{const n=okName(prompt("نام جدید:",m.name));if(n&&dc.readyState=="open"){m.name=n;dc.send(JSON.stringify({t:"name",name:n}));draw(m)}};
+ q(".mu").onclick=()=>{m.muted=!m.muted;if(m.audio)m.audio.muted=m.muted;if(dc.readyState=="open")dc.send(JSON.stringify({t:"mute",v:m.muted}));draw(m)};
+ q(".kk").onclick=()=>{try{dc.send(JSON.stringify({t:"kick"}))}catch{}setTimeout(()=>pc.close(),300);m.closed=true;draw(m)};
+ el.querySelectorAll(".rm").forEach(b=>b.onclick=()=>{pc.close();m.closed=true;el.remove()});
+ await pc.setLocalDescription(await pc.createOffer());await waitIce(pc);q(".o").value=enc(pc.localDescription);
+};
+$("#tk").onclick=()=>{talk=!talk;$("#tk").textContent="میکروفون من: "+(talk?"روشن":"خاموش");slots.forEach(apply)};
+$("#lk").onclick=()=>{locked=!locked;$("#lk").textContent=locked?"بازکردن قفل":"قفل اتاق";$("#add").disabled=locked;slots.forEach(m=>{if(!m.closed)draw(m)})};
+$("#en").onclick=()=>{slots.forEach(m=>{try{m.dc.send(JSON.stringify({t:"end"}))}catch{}});setTimeout(()=>location.reload(),400)};
+
+/* ───── عضو ───── */
+let mpc,mdc,mst,forced=false,self=false,myName="",ended=false;
+const mS=(t,bad)=>{$("#mSt").textContent=t;$("#mSt").classList.toggle("bad",!!bad)};
+$("#bM").onclick=()=>{sessionStorage.setItem("role","member");show("member")};
+$("#mk").onclick=async()=>{
+ let offer;try{offer=dec($("#inv").value)}catch{mS("کد دعوت نامعتبر است.",1);return}
+ const raw=$("#nm").value.trim();myName=raw?okName(raw):"مهمان-"+(1000+Math.floor(Math.random()*9000));
+ if(!myName){mS("نام مستعار فقط حرف، عدد، فاصله و _ . - باشد.",1);return}
+ sessionStorage.setItem("nick",myName);
+ try{mst=await mic()}catch{mS(fail(),1);return}
+ const pc=mpc=new RTCPeerConnection({iceServers:ICE}),m={};
+ pc.ondatachannel=e=>{mdc=e.channel;mdc.onopen=()=>mdc.send(JSON.stringify({t:"hi",name:myName}));
+  mdc.onmessage=e=>{let d;try{d=JSON.parse(e.data)}catch{return}
+   if(d.t=="name"){myName=d.name;$("#me").textContent=myName}
+   if(d.t=="mute"){forced=!!d.v;mst.getAudioTracks()[0].enabled=!forced&&!self;$("#mu").disabled=forced;mS(forced?"متصل (مدیر میکروفون شما را بسته)":"متصل")}
+   if(d.t=="kick"||d.t=="end"){ended=true;mS(d.t=="kick"?"از اتاق خارج شدید":"جلسه پایان یافت",1);mst.getTracks().forEach(t=>t.stop());pc.close()}}};
+ pc.ontrack=e=>play(m,e.streams[0]);
+ pc.onconnectionstatechange=()=>{const s=pc.connectionState;
+  if(s=="connected"){$("#mSet").hidden=$("#mAns").hidden=true;$("#me").textContent=myName;$("#mInfo").hidden=$("#mBt").hidden=false;mS("متصل")}
+  else if(!ended&&["failed","disconnected","closed"].includes(s))mS("قطع شد",1)};
+ await pc.setRemoteDescription(offer);mst.getTracks().forEach(t=>pc.addTrack(t,mst));
+ await pc.setLocalDescription(await pc.createAnswer());await waitIce(pc);
+ $("#ans").value=enc(pc.localDescription);$("#mAns").hidden=false;mS("در انتظار مدیر…");
+};
+$("#cpA").onclick=()=>copy($("#ans").value);
+$("#mu").onclick=()=>{self=!self;mst.getAudioTracks()[0].enabled=!self&&!forced;$("#mu").textContent=self?"روشن‌کردن میکروفون":"قطع میکروفون";try{mdc.send(JSON.stringify({t:"self",v:self}))}catch{}};
+$("#out").onclick=()=>{ended=true;if(mst)mst.getTracks().forEach(t=>t.stop());if(mpc)mpc.close();location.reload()};
+</script></body></html>
